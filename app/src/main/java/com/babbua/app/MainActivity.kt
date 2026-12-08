@@ -45,6 +45,15 @@ class MainActivity : AppCompatActivity() {
         window.decorView.setBackgroundColor(Color.BLACK)
         irManager = getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
 
+        SamsungWifiRemote.onStatusChange = { connected, msg ->
+            val safeMsg = JSONObject.quote(msg)
+            runOnUiThread {
+                if (::webView.isInitialized) {
+                    webView.evaluateJavascript("window.onWifiStatus($connected, $safeMsg);", null)
+                }
+            }
+        }
+
         webView = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
@@ -70,9 +79,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        try {
-            unregisterReceiver(uiReceiver)
-        } catch (_: Exception) {}
+        try { unregisterReceiver(uiReceiver) } catch (_: Exception) {}
     }
 
     private fun startVoiceServiceWithPermissions() {
@@ -104,11 +111,7 @@ class MainActivity : AppCompatActivity() {
         startService(serviceIntent)
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 101 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startVoiceServiceWithPermissions()
@@ -125,6 +128,17 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun isServiceRunning(): Boolean = BabbuaVoiceService.isRunning
+
+        @JavascriptInterface
+        fun isWifiConnected(): Boolean = SamsungWifiRemote.isConnected
+
+        @JavascriptInterface
+        fun getTvIp(): String = SamsungWifiRemote.getTvIp(this@MainActivity)
+
+        @JavascriptInterface
+        fun connectWifi(ip: String) {
+            SamsungWifiRemote.connect(this@MainActivity, ip)
+        }
 
         @JavascriptInterface
         fun startService() {
