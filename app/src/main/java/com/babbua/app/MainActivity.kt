@@ -8,21 +8,25 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.hardware.ConsumerIrManager
 import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
-    private var irManager: ConsumerIrManager? = null
+    private var pendingWebPermission: PermissionRequest? = null
 
     private val uiReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -43,7 +47,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.setBackgroundColor(Color.BLACK)
-        irManager = getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
 
         SamsungWifiRemote.onStatusChange = { connected, msg ->
             val safeMsg = JSONObject.quote(msg)
@@ -54,14 +57,46 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
         webView = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.allowFileAccess = true
-            webViewClient = WebViewClient()
+            settings.mediaPlaybackRequiresUserGesture = false
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? {
+                    return assetLoader.shouldInterceptRequest(request.url)
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    runOnUiThread {
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
+                            == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            request.grant(request.resources)
+                        } else {
+                            pendingWebPermission = request
+                            ActivityCompat.requestPermissions(
+                                this@MainActivity,
+                                arrayOf(Manifest.permission.CAMERA),
+                                102
+                            )
+                        }
+                    }
+                }
+            }
+
             addJavascriptInterface(BabbuaBridge(), "BabbuaNative")
-            loadUrl("file:///android_asset/index.html")
+            loadUrl("https://appassets.androidplatform.net/assets/index.html")
         }
 
         setContentView(webView)
@@ -113,19 +148,25 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 101 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startVoiceServiceWithPermissions()
-        } else {
-            webView.post {
-                webView.evaluateJavascript("window.onBabbuaUpdate(false, null, \"Microphone permission required\");", null)
+        if (requestCode == 101) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startVoiceServiceWithPermissions()
+            } else {
+                webView.post {
+                    webView.evaluateJavascript("window.onBabbuaUpdate(false, null, \"Microphone permission required\");", null)
+                }
             }
+        } else if (requestCode == 102) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                pendingWebPermission?.grant(pendingWebPermission?.resources)
+            } else {
+                pendingWebPermission?.deny()
+            }
+            pendingWebPermission = null
         }
     }
 
     inner class BabbuaBridge {
-        @JavascriptInterface
-        fun hasIrEmitter(): Boolean = irManager?.hasIrEmitter() == true
-
         @JavascriptInterface
         fun isServiceRunning(): Boolean = BabbuaVoiceService.isRunning
 
@@ -148,6 +189,32 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun closeService() {
             runOnUiThread { stopVoiceService() }
+        }
+
+        @JavascriptInterface
+        fun sendGestureAction(actionKey: String): Boolean {
+            if (!SamsungWifiRemote.isConnected) return false
+            return when (actionKey) {
+                "youtube" -> SamsungWifiRemote.launchApp("111299001912")
+                "netflix" -> SamsungWifiRemote.launchApp("11101200001")
+                "prime" -> SamsungWifiRemote.launchApp("3201512006785")
+                "power" -> SamsungWifiRemote.sendKey("KEY_POWER")
+                "mute" -> SamsungWifiRemote.sendKey("KEY_MUTE")
+                "vol_up" -> SamsungWifiRemote.sendKey("KEY_VOLUP")
+                "vol_down" -> SamsungWifiRemote.sendKey("KEY_VOLDOWN")
+                "play" -> SamsungWifiRemote.sendKey("KEY_PLAY")
+                "pause" -> SamsungWifiRemote.sendKey("KEY_PAUSE")
+                "forward" -> SamsungWifiRemote.sendKey("KEY_FF")
+                "rewind" -> SamsungWifiRemote.sendKey("KEY_REWIND")
+                "up" -> SamsungWifiRemote.sendKey("KEY_UP")
+                "down" -> SamsungWifiRemote.sendKey("KEY_DOWN")
+                "left" -> SamsungWifiRemote.sendKey("KEY_LEFT")
+                "right" -> SamsungWifiRemote.sendKey("KEY_RIGHT")
+                "ok" -> SamsungWifiRemote.sendKey("KEY_ENTER")
+                "back" -> SamsungWifiRemote.sendKey("KEY_RETURN")
+                "home" -> SamsungWifiRemote.sendKey("KEY_HOME")
+                else -> false
+            }
         }
     }
 }
