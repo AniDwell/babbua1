@@ -25,6 +25,8 @@ html, body {
   overflow: hidden;
 }
 
+.hidden { display: none !important; }
+
 #splash-loader {
   position: fixed;
   inset: 0;
@@ -39,6 +41,7 @@ html, body {
 }
 
 #splash-loader.hidden {
+  display: flex !important;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -104,7 +107,8 @@ html, body {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 20px;
+  padding: 16px;
+  gap: 12px;
   background-color: var(--bg-pure);
 }
 
@@ -112,26 +116,26 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 14px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .brand { display: flex; align-items: center; gap: 10px; }
 
 .brand-logo {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 10px;
   object-fit: cover;
   border: 1px solid var(--purple-main);
 }
 
-.brand-name { font-size: 20px; font-weight: 700; }
+.brand-name { font-size: 19px; font-weight: 700; }
 
 .status-pill {
   font-size: 12px;
   font-weight: 600;
-  padding: 6px 12px;
+  padding: 5px 11px;
   border-radius: 999px;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -143,33 +147,20 @@ html, body {
   color: var(--purple-bright);
 }
 
-.main-stage {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 16px;
-}
+.wifi-box { display: flex; gap: 8px; }
 
-.wifi-box {
-  display: flex;
-  gap: 8px;
-}
-
-.wifi-box input {
+.wifi-box input, .dropdown {
   flex: 1;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: 11px 12px;
   color: var(--text-primary);
   font-size: 14px;
   outline: none;
 }
 
-.wifi-box input:focus {
-  border-color: var(--purple-main);
-}
+.wifi-box input:focus, .dropdown:focus { border-color: var(--purple-main); }
 
 .connect-btn {
   background-color: var(--purple-dim);
@@ -177,20 +168,55 @@ html, body {
   color: var(--purple-bright);
   font-weight: 700;
   font-size: 13px;
-  padding: 0 16px;
+  padding: 0 14px;
   border-radius: 12px;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab-bar {
+  display: flex;
+  gap: 8px;
+  background-color: var(--bg-surface);
+  padding: 4px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+}
+
+.tab-btn {
+  flex: 1;
+  padding: 10px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background-color: var(--purple-main);
+  color: var(--text-primary);
+}
+
+.main-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
 }
 
 .voice-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 20px;
-  padding: 28px 20px;
+  gap: 18px;
+  padding: 26px 18px;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 24px;
+  border-radius: 22px;
 }
 
 .tv-tag {
@@ -203,19 +229,13 @@ html, body {
   border-radius: 999px;
 }
 
-.control-row {
-  display: flex;
-  gap: 12px;
-  width: 100%;
-  justify-content: center;
-}
+.control-row { display: flex; gap: 10px; width: 100%; justify-content: center; }
 
 .action-btn {
   flex: 1;
-  max-width: 150px;
-  padding: 14px 16px;
+  padding: 13px 16px;
   border-radius: 14px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   cursor: pointer;
   border: 1px solid transparent;
@@ -240,3 +260,67 @@ html, body {
 .log-label { font-size: 11px; font-weight: 700; letter-spacing: 1.4px; color: var(--text-muted); }
 .log-value { font-size: 15px; color: var(--text-primary); margin-bottom: 4px; min-height: 20px; }
 .log-action { font-size: 14px; font-weight: 600; color: var(--purple-bright); }
+
+/* --- Hand Gesture UI --- */
+.camera-wrap {
+  position: relative;
+  width: 100%;
+  height: 230px;
+  border-radius: 18px;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+#cam-video, #cam-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.gesture-badge {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  background-color: rgba(0, 0, 0, 0.78);
+  border: 1px solid var(--purple-main);
+  color: var(--purple-bright);
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.record-box { display: flex; gap: 8px; }
+
+.saved-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+
+.saved-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
+.del-btn {
+  background: transparent;
+  border: 1px solid #ef4444;
+  color: #f87171;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
