@@ -5,10 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.hardware.ConsumerIrManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -38,10 +36,10 @@ class BabbuaVoiceService : Service() {
     }
 
     private var speechRecognizer: SpeechRecognizer? = null
-    private var irManager: ConsumerIrManager? = null
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
     private var isSpeaking = false
+    private var isLockedMode = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val wakeWords = listOf(
@@ -49,6 +47,7 @@ class BabbuaVoiceService : Service() {
         "बबुआ", "बबुवा", "बाबू"
     )
 
+    // Samsung Wi-Fi Key Codes (Tizen)
     private val wifiKeys: Map<String, String> = mapOf(
         "power" to "KEY_POWER",
         "mute" to "KEY_MUTE",
@@ -78,24 +77,8 @@ class BabbuaVoiceService : Service() {
         "5" to "KEY_5", "6" to "KEY_6", "7" to "KEY_7", "8" to "KEY_8", "9" to "KEY_9"
     )
 
-    private val irCodes: Map<String, Long> = mapOf(
-        "power" to 0xE0E040BFL, "mute" to 0xE0E0F00FL,
-        "vol_up" to 0xE0E0E01FL, "vol_down" to 0xE0E0D02FL,
-        "ch_up" to 0xE0E048B7L, "ch_down" to 0xE0E008F7L,
-        "play" to 0xE0E0E21DL, "pause" to 0xE0E052ADL,
-        "stop" to 0xE0E0629DL, "forward" to 0xE0E012EDL, "rewind" to 0xE0E0A25DL,
-        "home" to 0xE0E09E61L, "source" to 0xE0E0807FL, "menu" to 0xE0E058A7L,
-        "up" to 0xE0E006F9L, "down" to 0xE0E08679L, "left" to 0xE0E0A659L, "right" to 0xE0E046B9L,
-        "ok" to 0xE0E016E9L, "back" to 0xE0E01AE5L, "exit" to 0xE0E0B44BL,
-        "search" to 0xE0E0CE31L, "guide" to 0xE0E0F20DL, "info" to 0xE0E0F807L,
-        "0" to 0xE0E08877L, "1" to 0xE0E020DFL, "2" to 0xE0E0A05FL, "3" to 0xE0E0609FL,
-        "4" to 0xE0E010EFL, "5" to 0xE0E0906FL, "6" to 0xE0E050AFL, "7" to 0xE0E030CFL,
-        "8" to 0xE0E0B04FL, "9" to 0xE0E0708FL
-    )
-
     override fun onCreate() {
         super.onCreate()
-        irManager = getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
         createNotificationChannel()
         initTextToSpeech()
     }
@@ -142,7 +125,8 @@ class BabbuaVoiceService : Service() {
 
         if (!isRunning) {
             isRunning = true
-            val notification = buildNotification("Listening in background for \"Babbua\"...")
+            isLockedMode = false
+            val notification = buildNotification("Listening in background (Wi-Fi)...")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else {
@@ -152,7 +136,7 @@ class BabbuaVoiceService : Service() {
                 SamsungWifiRemote.connect(this)
             }
             setupAndStartRecognizer()
-            broadcastUpdate("—", "Active — say \"Babbua\" + command")
+            broadcastUpdate("—", "Active (Wi-Fi) — say \"Babbua\" + command")
         }
 
         return START_STICKY
@@ -224,36 +208,55 @@ class BabbuaVoiceService : Service() {
             }
         }
 
-        if (matchedWake == null) {
+        // Agar Lock Mode OFF hai toh "Babbua" bolna zaroori hai
+        if (!isLockedMode && matchedWake == null) {
             broadcastUpdate(chosenText, "Ignored — say \"Babbua\" first")
             return
         }
 
         val lower = chosenText.lowercase().trim()
-        val cmd = lower.substringAfter(matchedWake).trim()
+        val cmd = if (matchedWake != null) {
+            lower.substringAfter(matchedWake).trim()
+        } else {
+            lower
+        }
+
+        // 0. Lock / Unlock Mode Toggle
+        if (containsAny(cmd, "unlock", "anlok", "un lock")) {
+            isLockedMode = false
+            broadcastUpdate(chosenText, "Unlocked — ab \"Babbua\" bolna padega")
+            speakReply("Unlock kar diya")
+            return
+        }
+        if (cmd == "lock" || containsAny(cmd, "lock karo", "lock kardo", "lok")) {
+            isLockedMode = true
+            broadcastUpdate(chosenText, "Locked — ab bina \"Babbua\" bole command do")
+            speakReply("Lock kar diya, ab seedha command do")
+            return
+        }
 
         // 1. Voice Typing
         if (cmd.startsWith("type ") || cmd.startsWith("likho ") || cmd.startsWith("write ")) {
             val textToType = cmd.substringAfter(" ").trim()
             if (textToType.isNotEmpty()) {
                 val ok = SamsungWifiRemote.sendText(textToType)
-                broadcastUpdate(chosenText, if (ok) "Typed: \"$textToType\"" else "Connect TV Wi-Fi for typing")
-                speakReply(if (ok) "Typing $textToType" else "Please connect TV Wi-Fi first")
+                broadcastUpdate(chosenText, if (ok) "Typed: \"$textToType\"" else "Connect TV Wi-Fi first")
+                speakReply(if (ok) "Typing $textToType" else "TV Wi-Fi connect karo")
                 return
             }
         }
 
-        // 2. YouTube Shorts Navigation ("Babbua next" = DOWN, "Babbua previous" = UP)
+        // 2. YouTube Shorts Navigation ("next" = DOWN, "previous" = UP)
         if (!cmd.contains("channel")) {
             if (cmd == "next" || containsAny(cmd, "next karo", "next kardo", "next short", "agla short", "short aage")) {
-                val via = sendHybridKey("down", 1)
-                broadcastUpdate(chosenText, "Next Short ($via)")
+                val status = sendWifiKey("down", 1)
+                broadcastUpdate(chosenText, "Next Short ($status)")
                 speakReply("Next")
                 return
             }
             if (cmd == "previous" || containsAny(cmd, "previous karo", "previous short", "pichla short", "short peeche")) {
-                val via = sendHybridKey("up", 1)
-                broadcastUpdate(chosenText, "Previous Short ($via)")
+                val status = sendWifiKey("up", 1)
+                broadcastUpdate(chosenText, "Previous Short ($status)")
                 speakReply("Previous")
                 return
             }
@@ -262,20 +265,19 @@ class BabbuaVoiceService : Service() {
         // 3. Direct Streaming Apps
         if (cmd.contains("youtube") || cmd.contains("यूट्यूब")) {
             val ok = SamsungWifiRemote.launchApp("111299001912")
-            if (!ok) sendHybridKey("home", 1)
-            broadcastUpdate(chosenText, if (ok) "Opened YouTube" else "Wi-Fi not connected (Sent Home)")
-            speakReply(if (ok) "YouTube khol raha hoon" else "Smart Hub khol raha hoon")
+            broadcastUpdate(chosenText, if (ok) "Opened YouTube (Wi-Fi)" else "Connect TV Wi-Fi first")
+            speakReply(if (ok) "YouTube khol raha hoon" else "TV Wi-Fi connect karo")
             return
         }
         if (cmd.contains("netflix")) {
             val ok = SamsungWifiRemote.launchApp("11101200001")
-            broadcastUpdate(chosenText, if (ok) "Opened Netflix" else "Connect TV Wi-Fi for Netflix")
+            broadcastUpdate(chosenText, if (ok) "Opened Netflix (Wi-Fi)" else "Connect TV Wi-Fi first")
             speakReply(if (ok) "Netflix khol raha hoon" else "TV Wi-Fi connect karo")
             return
         }
         if (cmd.contains("prime")) {
             val ok = SamsungWifiRemote.launchApp("3201512006785")
-            broadcastUpdate(chosenText, if (ok) "Opened Prime Video" else "Connect TV Wi-Fi for Prime")
+            broadcastUpdate(chosenText, if (ok) "Opened Prime Video (Wi-Fi)" else "Connect TV Wi-Fi first")
             speakReply(if (ok) "Prime Video khol raha hoon" else "TV Wi-Fi connect karo")
             return
         }
@@ -288,7 +290,7 @@ class BabbuaVoiceService : Service() {
             !cmd.contains("up") && !cmd.contains("down") && !cmd.contains("next") && !cmd.contains("change") && !cmd.contains("badlo")
         ) {
             sendChannelNumber(number.toString())
-            broadcastUpdate(chosenText, "Sent Channel: $number")
+            broadcastUpdate(chosenText, "Sent Channel: $number (Wi-Fi)")
             speakReply("Channel $number laga raha hoon")
             return
         }
@@ -296,19 +298,19 @@ class BabbuaVoiceService : Service() {
         // 5. Volume Up / Down (1 to 100)
         val volRepeat = (number ?: 1).coerceIn(1, 100)
         if (containsAny(cmd, "volume down", "sound down", "quieter", "ghata", "ghatao", "ghatado", "kam", "dheere", "halka", "low")) {
-            val via = sendHybridKey("vol_down", volRepeat, 110L)
-            broadcastUpdate(chosenText, "Volume DOWN x$volRepeat ($via)")
+            val status = sendWifiKey("vol_down", volRepeat, 110L)
+            broadcastUpdate(chosenText, "Volume DOWN x$volRepeat ($status)")
             speakReply("Aawaz kam kar raha hoon")
             return
         }
         if (containsAny(cmd, "volume up", "sound up", "louder", "badha", "bada", "badhao", "badao", "tez", "zyada", "jyada")) {
-            val via = sendHybridKey("vol_up", volRepeat, 110L)
-            broadcastUpdate(chosenText, "Volume UP x$volRepeat ($via)")
+            val status = sendWifiKey("vol_up", volRepeat, 110L)
+            broadcastUpdate(chosenText, "Volume UP x$volRepeat ($status)")
             speakReply("Aawaz badha raha hoon")
             return
         }
 
-        // 6. All Other Remote Keys + D-Pad + Aage / Peeche / Upar / Neeche + Kholo
+        // 6. All Other Remote Keys + D-Pad + Aage / Peeche / Upar / Neeche + Kholo + Undo
         val key = when {
             containsAny(cmd, "power", "turn on", "turn off", "switch on", "switch off", "tv on", "tv off", "band", "chalu", "on karo", "off karo") -> "power"
             containsAny(cmd, "mute", "unmute", "chup", "silent", "awaz band", "aawaz band") -> "mute"
@@ -330,21 +332,26 @@ class BabbuaVoiceService : Service() {
             containsAny(cmd, "left", "baye", "baaye") -> "left"
             containsAny(cmd, "right", "daye", "daaye") -> "right"
             containsAny(cmd, "kholo", "open", "ok", "select", "enter", "click", "theek") -> "ok"
-            containsAny(cmd, "back", "return") -> "back"
+            containsAny(cmd, "back", "return", "undo", "piche jao") -> "back"
             containsAny(cmd, "exit", "bahar", "hatao") -> "exit"
             else -> null
         }
 
         if (key == null) {
-            broadcastUpdate(chosenText, "Heard \"Babbua\", unknown: \"$cmd\"")
-            speakReply("Samajh nahi aaya")
+            if (!isLockedMode) {
+                broadcastUpdate(chosenText, "Heard \"Babbua\", unknown: \"$cmd\"")
+                speakReply("Samajh nahi aaya")
+            } else {
+                // Lock mode mein normal baatein ignore hongi bina "samajh nahi aaya" bole
+                broadcastUpdate(chosenText, "Locked — waiting for command...")
+            }
             return
         }
 
         val repeatCount = (number ?: 1).coerceIn(1, 20)
-        val via = sendHybridKey(key, repeatCount)
+        val status = sendWifiKey(key, repeatCount)
         val label = key.replace("_", " ").uppercase()
-        broadcastUpdate(chosenText, "Sent $label" + (if (repeatCount > 1) " x$repeatCount" else "") + " ($via)")
+        broadcastUpdate(chosenText, "Sent $label" + (if (repeatCount > 1) " x$repeatCount" else "") + " ($status)")
 
         val spokenAck = when (key) {
             "power" -> "TV power button daba diya"
@@ -368,46 +375,26 @@ class BabbuaVoiceService : Service() {
         speakReply(spokenAck)
     }
 
-    private fun sendHybridKey(key: String, repeatCount: Int, gapMs: Long = 160L): String {
-        val useWifi = SamsungWifiRemote.isConnected && wifiKeys.containsKey(key)
-        val useIr = irManager?.hasIrEmitter() == true && irCodes.containsKey(key)
-
-        if (!useWifi && !useIr) return "Connect Wi-Fi or use IR phone"
+    private fun sendWifiKey(key: String, repeatCount: Int, gapMs: Long = 160L): String {
+        if (!SamsungWifiRemote.isConnected) return "Connect Wi-Fi"
+        val wifiKey = wifiKeys[key] ?: return "Unknown key"
 
         for (i in 0 until repeatCount) {
             mainHandler.postDelayed({
-                if (useWifi) {
-                    SamsungWifiRemote.sendKey(wifiKeys[key]!!)
-                } else if (useIr) {
-                    try {
-                        irManager?.transmit(38000, encodeSamsung32(irCodes[key]!!))
-                    } catch (_: Exception) {}
-                }
+                SamsungWifiRemote.sendKey(wifiKey)
             }, i * gapMs)
         }
-        return if (useWifi) "Wi-Fi" else "IR"
+        return "Wi-Fi"
     }
 
     private fun sendChannelNumber(digits: String) {
         var delay = 0L
         for (ch in digits) {
             val k = ch.toString()
-            mainHandler.postDelayed({ sendHybridKey(k, 1) }, delay)
+            mainHandler.postDelayed({ sendWifiKey(k, 1) }, delay)
             delay += 250L
         }
-        mainHandler.postDelayed({ sendHybridKey("ok", 1) }, delay + 150L)
-    }
-
-    private fun encodeSamsung32(hexCode: Long): IntArray {
-        val pattern = ArrayList<Int>(68)
-        pattern.add(4500)
-        pattern.add(4500)
-        for (i in 31 downTo 0) {
-            pattern.add(560)
-            pattern.add(if (((hexCode shr i) and 1L) == 1L) 1690 else 560)
-        }
-        pattern.add(560)
-        return pattern.toIntArray()
+        mainHandler.postDelayed({ sendWifiKey("ok", 1) }, delay + 150L)
     }
 
     private fun containsAny(text: String, vararg keywords: String): Boolean = keywords.any { text.contains(it) }
@@ -440,6 +427,7 @@ class BabbuaVoiceService : Service() {
     private fun stopServiceCleanly() {
         isRunning = false
         isSpeaking = false
+        isLockedMode = false
         mainHandler.removeCallbacksAndMessages(null)
         speechRecognizer?.stopListening()
         speechRecognizer?.destroy()
@@ -473,6 +461,7 @@ class BabbuaVoiceService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        isLockedMode = false
         speechRecognizer?.destroy()
         tts?.stop()
         tts?.shutdown()
