@@ -2,17 +2,15 @@ package com.babbua.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.hardware.ConsumerIrManager
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -25,15 +23,25 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var irManager: ConsumerIrManager? = null
-    private var speechRecognizer: SpeechRecognizer? = null
-    private var isListeningActive = false
-    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val uiReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BabbuaVoiceService.ACTION_UI_UPDATE) return
+            val running = intent.getBooleanExtra(BabbuaVoiceService.EXTRA_RUNNING, false)
+            val heard = intent.getStringExtra(BabbuaVoiceService.EXTRA_HEARD)
+            val action = intent.getStringExtra(BabbuaVoiceService.EXTRA_ACTION)
+
+            val h = if (heard != null) JSONObject.quote(heard) else "null"
+            val a = if (action != null) JSONObject.quote(action) else "null"
+            webView.post {
+                webView.evaluateJavascript("window.onBabbuaUpdate($running, $h, $a);", null)
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Ensure root window is pure black immediately
         window.decorView.setBackgroundColor(Color.BLACK)
         irManager = getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
 
@@ -48,69 +56,52 @@ class MainActivity : AppCompatActivity() {
         }
 
         setContentView(webView)
-        setupSpeechRecognizer()
     }
 
-    private fun setupSpeechRecognizer() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
-
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                sendStateToJs("listening")
-            }
-
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-
-            override fun onError(error: Int) {
-                if (isListeningActive) {
-                    // Auto-restart listening seamlessly on timeout/no-match
-                    mainHandler.postDelayed({ startNativeRecognition() }, 350)
-                } else {
-                    sendStateToJs("idle")
-                }
-            }
-
-            override fun onResults(results: Bundle?) {
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!matches.isNullOrEmpty()) {
-                    sendSpeechToJs(matches[0], true)
-                }
-                if (isListeningActive) {
-                    mainHandler.postDelayed({ startNativeRecognition() }, 250)
-                } else {
-                    sendStateToJs("idle")
-                }
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {
-                val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!matches.isNullOrEmpty()) {
-                    sendSpeechToJs(matches[0], false)
-                }
-            }
-
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(BabbuaVoiceService.ACTION_UI_UPDATE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(uiReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(uiReceiver, filter)
+        }
     }
 
-    private fun startNativeRecognition() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
+    override fun onStop() {
+        super.onStop()
+        try {
+            unregisterReceiver(uiReceiver)
+        } catch (_: Exception) {}
+    }
+
+    private fun startVoiceServiceWithPermissions() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        if (needed.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, needed.toTypedArray(), 101)
             return
         }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        val serviceIntent = Intent(this, BabbuaVoiceService::class.java).apply {
+            action = BabbuaVoiceService.ACTION_START
         }
-        speechRecognizer?.startListening(intent)
+        ContextCompat.startForegroundService(this, serviceIntent)
+    }
+
+    private fun stopVoiceService() {
+        val serviceIntent = Intent(this, BabbuaVoiceService::class.java).apply {
+            action = BabbuaVoiceService.ACTION_STOP
+        }
+        startService(serviceIntent)
     }
 
     override fun onRequestPermissionsResult(
@@ -119,67 +110,30 @@ class MainActivity : AppCompatActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 101 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            if (isListeningActive) startNativeRecognition()
+        if (requestCode == 101 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startVoiceServiceWithPermissions()
         } else {
-            isListeningActive = false
-            sendStateToJs("permission_denied")
-        }
-    }
-
-    private fun sendSpeechToJs(text: String, isFinal: Boolean) {
-        val safeText = JSONObject.quote(text)
-        mainHandler.post {
-            webView.evaluateJavascript("window.onBabbuaSpeech($safeText, $isFinal);", null)
-        }
-    }
-
-    private fun sendStateToJs(state: String) {
-        val safeState = JSONObject.quote(state)
-        mainHandler.post {
-            webView.evaluateJavascript("window.onBabbuaState($safeState);", null)
+            webView.post {
+                webView.evaluateJavascript("window.onBabbuaUpdate(false, null, \"Microphone permission required\");", null)
+            }
         }
     }
 
     inner class BabbuaBridge {
         @JavascriptInterface
-        fun hasIrEmitter(): Boolean {
-            return irManager?.hasIrEmitter() == true
+        fun hasIrEmitter(): Boolean = irManager?.hasIrEmitter() == true
+
+        @JavascriptInterface
+        fun isServiceRunning(): Boolean = BabbuaVoiceService.isRunning
+
+        @JavascriptInterface
+        fun startService() {
+            runOnUiThread { startVoiceServiceWithPermissions() }
         }
 
         @JavascriptInterface
-        fun transmit(frequency: Int, patternCsv: String): Boolean {
-            val manager = irManager ?: return false
-            if (!manager.hasIrEmitter()) return false
-            return try {
-                val pattern = patternCsv.split(",").map { it.trim().toInt() }.toIntArray()
-                manager.transmit(frequency, pattern)
-                true
-            } catch (e: Exception) {
-                false
-            }
+        fun closeService() {
+            runOnUiThread { stopVoiceService() }
         }
-
-        @JavascriptInterface
-        fun startListening() {
-            mainHandler.post {
-                isListeningActive = true
-                startNativeRecognition()
-            }
-        }
-
-        @JavascriptInterface
-        fun stopListening() {
-            mainHandler.post {
-                isListeningActive = false
-                speechRecognizer?.stopListening()
-                sendStateToJs("idle")
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        speechRecognizer?.destroy()
-        super.onDestroy()
     }
 }
