@@ -243,18 +243,18 @@ class BabbuaVoiceService : Service() {
             }
         }
 
-        // 2. YouTube Shorts Navigation (Next Short = DOWN, Previous Short = UP)
-        if (cmd.contains("short")) {
-            if (containsAny(cmd, "next", "agla", "aage", "niche", "neeche")) {
+        // 2. YouTube Shorts Navigation ("Babbua next" = DOWN, "Babbua previous" = UP)
+        if (!cmd.contains("channel")) {
+            if (cmd == "next" || containsAny(cmd, "next karo", "next kardo", "next short", "agla short", "short aage")) {
                 val via = sendHybridKey("down", 1)
                 broadcastUpdate(chosenText, "Next Short ($via)")
-                speakReply("Agla short")
+                speakReply("Next")
                 return
             }
-            if (containsAny(cmd, "previous", "pichla", "peeche", "piche", "upar")) {
+            if (cmd == "previous" || containsAny(cmd, "previous karo", "previous short", "pichla short", "short peeche")) {
                 val via = sendHybridKey("up", 1)
                 broadcastUpdate(chosenText, "Previous Short ($via)")
-                speakReply("Pichla short")
+                speakReply("Previous")
                 return
             }
         }
@@ -293,7 +293,7 @@ class BabbuaVoiceService : Service() {
             return
         }
 
-        // 5. Volume Up / Down (1 to 100) — Fixed Hindi "ghatao / ghata / kam"
+        // 5. Volume Up / Down (1 to 100)
         val volRepeat = (number ?: 1).coerceIn(1, 100)
         if (containsAny(cmd, "volume down", "sound down", "quieter", "ghata", "ghatao", "ghatado", "kam", "dheere", "halka", "low")) {
             val via = sendHybridKey("vol_down", volRepeat, 110L)
@@ -308,31 +308,29 @@ class BabbuaVoiceService : Service() {
             return
         }
 
-        // 6. All Other Remote Keys + D-Pad + "Kholo" as OK
+        // 6. All Other Remote Keys + D-Pad + Aage / Peeche / Upar / Neeche + Kholo
         val key = when {
             containsAny(cmd, "power", "turn on", "turn off", "switch on", "switch off", "tv on", "tv off", "band", "chalu", "on karo", "off karo") -> "power"
             containsAny(cmd, "mute", "unmute", "chup", "silent", "awaz band", "aawaz band") -> "mute"
             containsAny(cmd, "pause", "rok", "ruko", "stop karo") -> "pause"
             containsAny(cmd, "play", "resume", "chalao", "chala do", "start") -> "play"
             containsAny(cmd, "stop") -> "stop"
-            containsAny(cmd, "skip", "forward", "aage karo", "aage badhao", "bhagao", "fast forward") -> "forward"
-            containsAny(cmd, "rewind", "peeche karo", "piche karo", "wapas") -> "rewind"
-            containsAny(cmd, "channel up", "next channel", "agla channel", "channel badlo", "channel change", "next") -> "ch_up"
-            containsAny(cmd, "channel down", "previous channel", "pichla channel", "previous") -> "ch_down"
+            containsAny(cmd, "skip", "forward", "aage", "bhagao", "fast forward") -> "forward"
+            containsAny(cmd, "rewind", "peeche", "piche", "wapas") -> "rewind"
+            containsAny(cmd, "channel up", "next channel", "agla channel", "channel badlo", "channel change") -> "ch_up"
+            containsAny(cmd, "channel down", "previous channel", "pichla channel") -> "ch_down"
             containsAny(cmd, "search", "dhund", "khojo") -> "search"
             containsAny(cmd, "home", "smart hub", "apps") -> "home"
             containsAny(cmd, "source", "hdmi", "input", "av") -> "source"
             containsAny(cmd, "menu", "setting", "settings") -> "menu"
             containsAny(cmd, "guide") -> "guide"
             containsAny(cmd, "info") -> "info"
-            // D-Pad Navigation
-            containsAny(cmd, "upar jao", "upar", "up") -> "up"
-            containsAny(cmd, "neeche jao", "niche jao", "neeche", "niche", "down") -> "down"
-            containsAny(cmd, "left me", "left", "baye", "baaye") -> "left"
-            containsAny(cmd, "right me", "right", "daye", "daaye") -> "right"
-            // OK Button (includes "kholo" / "open")
+            containsAny(cmd, "upar", "up") -> "up"
+            containsAny(cmd, "neeche", "niche", "down") -> "down"
+            containsAny(cmd, "left", "baye", "baaye") -> "left"
+            containsAny(cmd, "right", "daye", "daaye") -> "right"
             containsAny(cmd, "kholo", "open", "ok", "select", "enter", "click", "theek") -> "ok"
-            containsAny(cmd, "back", "return", "piche jao", "peeche jao") -> "back"
+            containsAny(cmd, "back", "return") -> "back"
             containsAny(cmd, "exit", "bahar", "hatao") -> "exit"
             else -> null
         }
