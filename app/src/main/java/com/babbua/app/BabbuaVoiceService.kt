@@ -17,7 +17,10 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
+import java.util.Locale
 
 class BabbuaVoiceService : Service() {
 
@@ -36,6 +39,9 @@ class BabbuaVoiceService : Service() {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var irManager: ConsumerIrManager? = null
+    private var tts: TextToSpeech? = null
+    private var isTtsReady = false
+    private var isSpeaking = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val wakeWords = listOf(
@@ -93,6 +99,49 @@ class BabbuaVoiceService : Service() {
         super.onCreate()
         irManager = getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
         createNotificationChannel()
+        initTextToSpeech()
+    }
+
+    private fun initTextToSpeech() {
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val res = tts?.setLanguage(Locale("en", "IN"))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.setLanguage(Locale.US)
+                }
+                tts?.setSpeechRate(1.05f)
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        isSpeaking = true
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        isSpeaking = false
+                        if (isRunning) {
+                            mainHandler.postDelayed({ startListeningCycle() }, 200)
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        isSpeaking = false
+                        if (isRunning) {
+                            mainHandler.postDelayed({ startListeningCycle() }, 200)
+                        }
+                    }
+                })
+                isTtsReady = true
+            }
+        }
+    }
+
+    private fun speakReply(message: String) {
+        if (!isTtsReady) return
+        mainHandler.post {
+            isSpeaking = true
+            try { speechRecognizer?.stopListening() } catch (_: Exception) {}
+            tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "babbua_reply")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -133,13 +182,17 @@ class BabbuaVoiceService : Service() {
                 override fun onEndOfSpeech() {}
 
                 override fun onError(error: Int) {
-                    if (isRunning) mainHandler.postDelayed({ startListeningCycle() }, 300)
+                    if (isRunning && !isSpeaking) {
+                        mainHandler.postDelayed({ startListeningCycle() }, 300)
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     if (!matches.isNullOrEmpty()) handleSpokenMatches(matches)
-                    if (isRunning) mainHandler.postDelayed({ startListeningCycle() }, 200)
+                    if (isRunning && !isSpeaking) {
+                        mainHandler.postDelayed({ startListeningCycle() }, 200)
+                    }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -155,7 +208,7 @@ class BabbuaVoiceService : Service() {
     }
 
     private fun startListeningCycle() {
-        if (!isRunning) return
+        if (!isRunning || isSpeaking) return
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
@@ -193,31 +246,35 @@ class BabbuaVoiceService : Service() {
         val lower = chosenText.lowercase().trim()
         val cmd = lower.substringAfter(matchedWake).trim()
 
-        // 1. Voice Typing ("Babbua type ..." / "Babbua likho ...")
+        // 1. Voice Typing
         if (cmd.startsWith("type ") || cmd.startsWith("likho ") || cmd.startsWith("write ")) {
             val textToType = cmd.substringAfter(" ").trim()
             if (textToType.isNotEmpty()) {
                 val ok = SamsungWifiRemote.sendText(textToType)
                 broadcastUpdate(chosenText, if (ok) "Typed: \"$textToType\"" else "Connect TV Wi-Fi for typing")
+                speakReply(if (ok) "Typing $textToType" else "Please connect TV Wi-Fi first")
                 return
             }
         }
 
-        // 2. Direct Streaming Apps (Wi-Fi)
+        // 2. Direct Streaming Apps
         if (cmd.contains("youtube") || cmd.contains("यूट्यूब")) {
             val ok = SamsungWifiRemote.launchApp("111299001912")
             if (!ok) sendHybridKey("home", 1)
             broadcastUpdate(chosenText, if (ok) "Opened YouTube" else "Wi-Fi not connected (Sent Home)")
+            speakReply(if (ok) "Opening YouTube" else "Opening Smart Hub")
             return
         }
         if (cmd.contains("netflix")) {
             val ok = SamsungWifiRemote.launchApp("11101200001")
             broadcastUpdate(chosenText, if (ok) "Opened Netflix" else "Connect TV Wi-Fi for Netflix")
+            speakReply(if (ok) "Opening Netflix" else "Connect TV Wi-Fi for Netflix")
             return
         }
         if (cmd.contains("prime")) {
             val ok = SamsungWifiRemote.launchApp("3201512006785")
             broadcastUpdate(chosenText, if (ok) "Opened Prime Video" else "Connect TV Wi-Fi for Prime")
+            speakReply(if (ok) "Opening Prime Video" else "Connect TV Wi-Fi for Prime")
             return
         }
 
@@ -230,6 +287,7 @@ class BabbuaVoiceService : Service() {
         ) {
             sendChannelNumber(number.toString())
             broadcastUpdate(chosenText, "Sent Channel: $number")
+            speakReply("Channel $number laga raha hoon")
             return
         }
 
@@ -238,11 +296,13 @@ class BabbuaVoiceService : Service() {
         if (containsAny(cmd, "volume up", "louder", "awaz badha", "aawaz badha", "awaz tez", "badhao", "badha do", "tez karo", "zyada", "sound up")) {
             val via = sendHybridKey("vol_up", volRepeat, 110L)
             broadcastUpdate(chosenText, "Volume UP x$volRepeat ($via)")
+            speakReply("Aawaz badha raha hoon")
             return
         }
         if (containsAny(cmd, "volume down", "quieter", "awaz kam", "aawaz kam", "kam karo", "dheere", "halka", "low", "sound down")) {
             val via = sendHybridKey("vol_down", volRepeat, 110L)
             broadcastUpdate(chosenText, "Volume DOWN x$volRepeat ($via)")
+            speakReply("Aawaz kam kar raha hoon")
             return
         }
 
@@ -275,6 +335,7 @@ class BabbuaVoiceService : Service() {
 
         if (key == null) {
             broadcastUpdate(chosenText, "Heard \"Babbua\", unknown: \"$cmd\"")
+            speakReply("Samajh nahi aaya")
             return
         }
 
@@ -282,6 +343,22 @@ class BabbuaVoiceService : Service() {
         val via = sendHybridKey(key, repeatCount)
         val label = key.replace("_", " ").uppercase()
         broadcastUpdate(chosenText, "Sent $label" + (if (repeatCount > 1) " x$repeatCount" else "") + " ($via)")
+
+        val spokenAck = when (key) {
+            "power" -> "TV power button daba diya"
+            "mute" -> "Mute kar diya"
+            "pause" -> "Pause kar diya"
+            "play" -> "Play kar diya"
+            "forward" -> "Aage badha diya"
+            "rewind" -> "Peeche kar diya"
+            "ch_up" -> "Agla channel"
+            "ch_down" -> "Pichla channel"
+            "search" -> "Search khol raha hoon"
+            "home" -> "Home screen"
+            "back" -> "Back"
+            else -> "Done"
+        }
+        speakReply(spokenAck)
     }
 
     private fun sendHybridKey(key: String, repeatCount: Int, gapMs: Long = 160L): String {
@@ -355,10 +432,12 @@ class BabbuaVoiceService : Service() {
 
     private fun stopServiceCleanly() {
         isRunning = false
+        isSpeaking = false
         mainHandler.removeCallbacksAndMessages(null)
         speechRecognizer?.stopListening()
         speechRecognizer?.destroy()
         speechRecognizer = null
+        tts?.stop()
         broadcastUpdate("—", "Microphone closed")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -388,6 +467,8 @@ class BabbuaVoiceService : Service() {
     override fun onDestroy() {
         isRunning = false
         speechRecognizer?.destroy()
+        tts?.stop()
+        tts?.shutdown()
         super.onDestroy()
     }
 }
