@@ -49,7 +49,6 @@ class BabbuaVoiceService : Service() {
         "बबुआ", "बबुवा", "बाबू"
     )
 
-    // Samsung Wi-Fi Key Codes (Tizen)
     private val wifiKeys: Map<String, String> = mapOf(
         "power" to "KEY_POWER",
         "mute" to "KEY_MUTE",
@@ -79,7 +78,6 @@ class BabbuaVoiceService : Service() {
         "5" to "KEY_5", "6" to "KEY_6", "7" to "KEY_7", "8" to "KEY_8", "9" to "KEY_9"
     )
 
-    // Samsung 32-bit IR Hex Codes (Backup & Deep Standby Power ON)
     private val irCodes: Map<String, Long> = mapOf(
         "power" to 0xE0E040BFL, "mute" to 0xE0E0F00FL,
         "vol_up" to 0xE0E0E01FL, "vol_down" to 0xE0E0D02FL,
@@ -111,23 +109,15 @@ class BabbuaVoiceService : Service() {
                 }
                 tts?.setSpeechRate(1.05f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        isSpeaking = true
-                    }
-
+                    override fun onStart(utteranceId: String?) { isSpeaking = true }
                     override fun onDone(utteranceId: String?) {
                         isSpeaking = false
-                        if (isRunning) {
-                            mainHandler.postDelayed({ startListeningCycle() }, 200)
-                        }
+                        if (isRunning) mainHandler.postDelayed({ startListeningCycle() }, 200)
                     }
-
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
                         isSpeaking = false
-                        if (isRunning) {
-                            mainHandler.postDelayed({ startListeningCycle() }, 200)
-                        }
+                        if (isRunning) mainHandler.postDelayed({ startListeningCycle() }, 200)
                     }
                 })
                 isTtsReady = true
@@ -182,17 +172,13 @@ class BabbuaVoiceService : Service() {
                 override fun onEndOfSpeech() {}
 
                 override fun onError(error: Int) {
-                    if (isRunning && !isSpeaking) {
-                        mainHandler.postDelayed({ startListeningCycle() }, 300)
-                    }
+                    if (isRunning && !isSpeaking) mainHandler.postDelayed({ startListeningCycle() }, 300)
                 }
 
                 override fun onResults(results: Bundle?) {
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     if (!matches.isNullOrEmpty()) handleSpokenMatches(matches)
-                    if (isRunning && !isSpeaking) {
-                        mainHandler.postDelayed({ startListeningCycle() }, 200)
-                    }
+                    if (isRunning && !isSpeaking) mainHandler.postDelayed({ startListeningCycle() }, 200)
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -257,30 +243,46 @@ class BabbuaVoiceService : Service() {
             }
         }
 
-        // 2. Direct Streaming Apps
+        // 2. YouTube Shorts Navigation (Next Short = DOWN, Previous Short = UP)
+        if (cmd.contains("short")) {
+            if (containsAny(cmd, "next", "agla", "aage", "niche", "neeche")) {
+                val via = sendHybridKey("down", 1)
+                broadcastUpdate(chosenText, "Next Short ($via)")
+                speakReply("Agla short")
+                return
+            }
+            if (containsAny(cmd, "previous", "pichla", "peeche", "piche", "upar")) {
+                val via = sendHybridKey("up", 1)
+                broadcastUpdate(chosenText, "Previous Short ($via)")
+                speakReply("Pichla short")
+                return
+            }
+        }
+
+        // 3. Direct Streaming Apps
         if (cmd.contains("youtube") || cmd.contains("यूट्यूब")) {
             val ok = SamsungWifiRemote.launchApp("111299001912")
             if (!ok) sendHybridKey("home", 1)
             broadcastUpdate(chosenText, if (ok) "Opened YouTube" else "Wi-Fi not connected (Sent Home)")
-            speakReply(if (ok) "Opening YouTube" else "Opening Smart Hub")
+            speakReply(if (ok) "YouTube khol raha hoon" else "Smart Hub khol raha hoon")
             return
         }
         if (cmd.contains("netflix")) {
             val ok = SamsungWifiRemote.launchApp("11101200001")
             broadcastUpdate(chosenText, if (ok) "Opened Netflix" else "Connect TV Wi-Fi for Netflix")
-            speakReply(if (ok) "Opening Netflix" else "Connect TV Wi-Fi for Netflix")
+            speakReply(if (ok) "Netflix khol raha hoon" else "TV Wi-Fi connect karo")
             return
         }
         if (cmd.contains("prime")) {
             val ok = SamsungWifiRemote.launchApp("3201512006785")
             broadcastUpdate(chosenText, if (ok) "Opened Prime Video" else "Connect TV Wi-Fi for Prime")
-            speakReply(if (ok) "Opening Prime Video" else "Connect TV Wi-Fi for Prime")
+            speakReply(if (ok) "Prime Video khol raha hoon" else "TV Wi-Fi connect karo")
             return
         }
 
         val number = extractNumber(cmd)
 
-        // 3. Direct Channel Number
+        // 4. Direct Channel Number
         if ((cmd.contains("channel") || cmd.contains("number") || cmd.contains("lagao") || cmd.contains("laga")) &&
             number != null &&
             !cmd.contains("up") && !cmd.contains("down") && !cmd.contains("next") && !cmd.contains("change") && !cmd.contains("badlo")
@@ -291,30 +293,30 @@ class BabbuaVoiceService : Service() {
             return
         }
 
-        // 4. Volume 1 to 100
+        // 5. Volume Up / Down (1 to 100) — Fixed Hindi "ghatao / ghata / kam"
         val volRepeat = (number ?: 1).coerceIn(1, 100)
-        if (containsAny(cmd, "volume up", "louder", "awaz badha", "aawaz badha", "awaz tez", "badhao", "badha do", "tez karo", "zyada", "sound up")) {
-            val via = sendHybridKey("vol_up", volRepeat, 110L)
-            broadcastUpdate(chosenText, "Volume UP x$volRepeat ($via)")
-            speakReply("Aawaz badha raha hoon")
-            return
-        }
-        if (containsAny(cmd, "volume down", "quieter", "awaz kam", "aawaz kam", "kam karo", "dheere", "halka", "low", "sound down")) {
+        if (containsAny(cmd, "volume down", "sound down", "quieter", "ghata", "ghatao", "ghatado", "kam", "dheere", "halka", "low")) {
             val via = sendHybridKey("vol_down", volRepeat, 110L)
             broadcastUpdate(chosenText, "Volume DOWN x$volRepeat ($via)")
             speakReply("Aawaz kam kar raha hoon")
             return
         }
+        if (containsAny(cmd, "volume up", "sound up", "louder", "badha", "bada", "badhao", "badao", "tez", "zyada", "jyada")) {
+            val via = sendHybridKey("vol_up", volRepeat, 110L)
+            broadcastUpdate(chosenText, "Volume UP x$volRepeat ($via)")
+            speakReply("Aawaz badha raha hoon")
+            return
+        }
 
-        // 5. All Other Remote Keys
+        // 6. All Other Remote Keys + D-Pad + "Kholo" as OK
         val key = when {
             containsAny(cmd, "power", "turn on", "turn off", "switch on", "switch off", "tv on", "tv off", "band", "chalu", "on karo", "off karo") -> "power"
             containsAny(cmd, "mute", "unmute", "chup", "silent", "awaz band", "aawaz band") -> "mute"
             containsAny(cmd, "pause", "rok", "ruko", "stop karo") -> "pause"
             containsAny(cmd, "play", "resume", "chalao", "chala do", "start") -> "play"
             containsAny(cmd, "stop") -> "stop"
-            containsAny(cmd, "skip", "forward", "aage", "bhagao", "fast forward") -> "forward"
-            containsAny(cmd, "rewind", "peeche", "piche", "wapas") -> "rewind"
+            containsAny(cmd, "skip", "forward", "aage karo", "aage badhao", "bhagao", "fast forward") -> "forward"
+            containsAny(cmd, "rewind", "peeche karo", "piche karo", "wapas") -> "rewind"
             containsAny(cmd, "channel up", "next channel", "agla channel", "channel badlo", "channel change", "next") -> "ch_up"
             containsAny(cmd, "channel down", "previous channel", "pichla channel", "previous") -> "ch_down"
             containsAny(cmd, "search", "dhund", "khojo") -> "search"
@@ -323,12 +325,14 @@ class BabbuaVoiceService : Service() {
             containsAny(cmd, "menu", "setting", "settings") -> "menu"
             containsAny(cmd, "guide") -> "guide"
             containsAny(cmd, "info") -> "info"
-            containsAny(cmd, "up", "upar") -> "up"
-            containsAny(cmd, "down", "niche", "neeche") -> "down"
-            containsAny(cmd, "left", "baye", "baaye") -> "left"
-            containsAny(cmd, "right", "daye", "daaye") -> "right"
-            containsAny(cmd, "ok", "select", "enter", "click", "theek") -> "ok"
-            containsAny(cmd, "back", "return", "piche jao") -> "back"
+            // D-Pad Navigation
+            containsAny(cmd, "upar jao", "upar", "up") -> "up"
+            containsAny(cmd, "neeche jao", "niche jao", "neeche", "niche", "down") -> "down"
+            containsAny(cmd, "left me", "left", "baye", "baaye") -> "left"
+            containsAny(cmd, "right me", "right", "daye", "daaye") -> "right"
+            // OK Button (includes "kholo" / "open")
+            containsAny(cmd, "kholo", "open", "ok", "select", "enter", "click", "theek") -> "ok"
+            containsAny(cmd, "back", "return", "piche jao", "peeche jao") -> "back"
             containsAny(cmd, "exit", "bahar", "hatao") -> "exit"
             else -> null
         }
@@ -349,12 +353,17 @@ class BabbuaVoiceService : Service() {
             "mute" -> "Mute kar diya"
             "pause" -> "Pause kar diya"
             "play" -> "Play kar diya"
-            "forward" -> "Aage badha diya"
+            "forward" -> "Aage kar diya"
             "rewind" -> "Peeche kar diya"
             "ch_up" -> "Agla channel"
             "ch_down" -> "Pichla channel"
             "search" -> "Search khol raha hoon"
             "home" -> "Home screen"
+            "up" -> "Upar"
+            "down" -> "Neeche"
+            "left" -> "Left"
+            "right" -> "Right"
+            "ok" -> "Khol diya"
             "back" -> "Back"
             else -> "Done"
         }
