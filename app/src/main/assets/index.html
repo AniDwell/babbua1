@@ -8,7 +8,6 @@
 </head>
 <body>
 
-  <!-- Pure Black Audio-Wave Loading Screen -->
   <div id="splash-loader">
     <img src="logo.png" alt="Babbua Logo" class="loader-logo" />
     <div class="wave-container">
@@ -21,19 +20,24 @@
     <p class="loader-label">BABBUA</p>
   </div>
 
-  <!-- Main Base App Shell -->
   <div id="app" class="app-shell">
     <header class="top-bar">
       <div class="brand">
         <img src="logo.png" alt="Babbua" class="brand-logo" />
         <span class="brand-name">Babbua</span>
       </div>
-      <div id="ir-badge" class="status-pill">Checking IR...</div>
+      <div id="conn-badge" class="status-pill">Checking...</div>
     </header>
 
     <main id="page-home" class="main-stage">
+      <!-- Samsung TV Wi-Fi Connect Box -->
+      <div class="wifi-box">
+        <input id="tv-ip-input" type="text" placeholder="Samsung TV IP (e.g. 192.168.1.5)" />
+        <button id="wifi-connect-btn" class="connect-btn">Connect</button>
+      </div>
+
       <div class="voice-card">
-        <div class="tv-tag">Samsung UA43F5550FUXXL</div>
+        <div class="tv-tag">Samsung Tizen Wi-Fi + IR</div>
 
         <div id="live-waves" class="wave-container small paused">
           <span class="wave-bar"></span>
