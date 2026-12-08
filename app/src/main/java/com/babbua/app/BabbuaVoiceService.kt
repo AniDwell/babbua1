@@ -38,34 +38,55 @@ class BabbuaVoiceService : Service() {
     private var irManager: ConsumerIrManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val wakeWords = listOf("babbua", "babua", "babuwa", "babuaah", "बबुआ", "बबुवा")
+    private val wakeWords = listOf(
+        "babbua", "babua", "babuwa", "babuaah", "babu a", "baba", "babu",
+        "बबुआ", "बबुवा", "बाबू"
+    )
 
-    // Verified Samsung 32-bit IR Hex Codes (38 kHz)
-    private val samsungCodes: Map<String, Long> = mapOf(
-        "power" to 0xE0E040BFL,
-        "power_on" to 0xE0E09966L,
-        "power_off" to 0xE0E019E6L,
-        "mute" to 0xE0E0F00FL,
-        "vol_up" to 0xE0E0E01FL,
-        "vol_down" to 0xE0E0D02FL,
-        "ch_up" to 0xE0E048B7L,
-        "ch_down" to 0xE0E008F7L,
-        "play" to 0xE0E0E21DL,
-        "pause" to 0xE0E052ADL,
-        "stop" to 0xE0E0629DL,
-        "forward" to 0xE0E012EDL,
-        "rewind" to 0xE0E0A25DL,
-        "home" to 0xE0E09E61L,
-        "source" to 0xE0E0807FL,
-        "menu" to 0xE0E058A7L,
-        "up" to 0xE0E006F9L,
-        "down" to 0xE0E08679L,
-        "left" to 0xE0E0A659L,
-        "right" to 0xE0E046B9L,
-        "ok" to 0xE0E016E9L,
-        "back" to 0xE0E01AE5L,
-        "exit" to 0xE0E0B44BL,
-        "search" to 0xE0E0CE31L
+    // Samsung Wi-Fi Key Codes (Tizen)
+    private val wifiKeys: Map<String, String> = mapOf(
+        "power" to "KEY_POWER",
+        "mute" to "KEY_MUTE",
+        "vol_up" to "KEY_VOLUP",
+        "vol_down" to "KEY_VOLDOWN",
+        "ch_up" to "KEY_CHUP",
+        "ch_down" to "KEY_CHDOWN",
+        "play" to "KEY_PLAY",
+        "pause" to "KEY_PAUSE",
+        "stop" to "KEY_STOP",
+        "forward" to "KEY_FF",
+        "rewind" to "KEY_REWIND",
+        "home" to "KEY_HOME",
+        "source" to "KEY_SOURCE",
+        "menu" to "KEY_MENU",
+        "up" to "KEY_UP",
+        "down" to "KEY_DOWN",
+        "left" to "KEY_LEFT",
+        "right" to "KEY_RIGHT",
+        "ok" to "KEY_ENTER",
+        "back" to "KEY_RETURN",
+        "exit" to "KEY_EXIT",
+        "search" to "KEY_SEARCH",
+        "guide" to "KEY_GUIDE",
+        "info" to "KEY_INFO",
+        "0" to "KEY_0", "1" to "KEY_1", "2" to "KEY_2", "3" to "KEY_3", "4" to "KEY_4",
+        "5" to "KEY_5", "6" to "KEY_6", "7" to "KEY_7", "8" to "KEY_8", "9" to "KEY_9"
+    )
+
+    // Samsung 32-bit IR Hex Codes (Backup & Deep Standby Power ON)
+    private val irCodes: Map<String, Long> = mapOf(
+        "power" to 0xE0E040BFL, "mute" to 0xE0E0F00FL,
+        "vol_up" to 0xE0E0E01FL, "vol_down" to 0xE0E0D02FL,
+        "ch_up" to 0xE0E048B7L, "ch_down" to 0xE0E008F7L,
+        "play" to 0xE0E0E21DL, "pause" to 0xE0E052ADL,
+        "stop" to 0xE0E0629DL, "forward" to 0xE0E012EDL, "rewind" to 0xE0E0A25DL,
+        "home" to 0xE0E09E61L, "source" to 0xE0E0807FL, "menu" to 0xE0E058A7L,
+        "up" to 0xE0E006F9L, "down" to 0xE0E08679L, "left" to 0xE0E0A659L, "right" to 0xE0E046B9L,
+        "ok" to 0xE0E016E9L, "back" to 0xE0E01AE5L, "exit" to 0xE0E0B44BL,
+        "search" to 0xE0E0CE31L, "guide" to 0xE0E0F20DL, "info" to 0xE0E0F807L,
+        "0" to 0xE0E08877L, "1" to 0xE0E020DFL, "2" to 0xE0E0A05FL, "3" to 0xE0E0609FL,
+        "4" to 0xE0E010EFL, "5" to 0xE0E0906FL, "6" to 0xE0E050AFL, "7" to 0xE0E030CFL,
+        "8" to 0xE0E0B04FL, "9" to 0xE0E0708FL
     )
 
     override fun onCreate() {
@@ -88,8 +109,11 @@ class BabbuaVoiceService : Service() {
             } else {
                 startForeground(NOTIF_ID, notification)
             }
+            if (!SamsungWifiRemote.isConnected && SamsungWifiRemote.getTvIp(this).isNotEmpty()) {
+                SamsungWifiRemote.connect(this)
+            }
             setupAndStartRecognizer()
-            broadcastUpdate("—", "Active in background — say \"Babbua\" + command")
+            broadcastUpdate("—", "Active — say \"Babbua\" + command")
         }
 
         return START_STICKY
@@ -109,26 +133,18 @@ class BabbuaVoiceService : Service() {
                 override fun onEndOfSpeech() {}
 
                 override fun onError(error: Int) {
-                    if (isRunning) {
-                        mainHandler.postDelayed({ startListeningCycle() }, 400)
-                    }
+                    if (isRunning) mainHandler.postDelayed({ startListeningCycle() }, 300)
                 }
 
                 override fun onResults(results: Bundle?) {
-                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!text.isNullOrBlank()) {
-                        handleSpokenText(text)
-                    }
-                    if (isRunning) {
-                        mainHandler.postDelayed({ startListeningCycle() }, 250)
-                    }
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    if (!matches.isNullOrEmpty()) handleSpokenMatches(matches)
+                    if (isRunning) mainHandler.postDelayed({ startListeningCycle() }, 200)
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
                     val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!text.isNullOrBlank()) {
-                        broadcastUpdate(text, null)
-                    }
+                    if (!text.isNullOrBlank()) broadcastUpdate(text, null)
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -144,97 +160,187 @@ class BabbuaVoiceService : Service() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         }
         try {
             speechRecognizer?.startListening(intent)
         } catch (_: Exception) {
-            mainHandler.postDelayed({ startListeningCycle() }, 800)
+            mainHandler.postDelayed({ startListeningCycle() }, 600)
         }
     }
 
-    private fun handleSpokenText(rawText: String) {
-        val lower = rawText.lowercase().trim()
-        val matchedWake = wakeWords.firstOrNull { lower.contains(it) }
+    private fun handleSpokenMatches(matches: List<String>) {
+        var chosenText = matches[0]
+        var matchedWake: String? = null
+
+        for (candidate in matches) {
+            val lower = candidate.lowercase().trim()
+            val found = wakeWords.firstOrNull { lower.contains(it) }
+            if (found != null) {
+                chosenText = candidate
+                matchedWake = found
+                break
+            }
+        }
 
         if (matchedWake == null) {
-            broadcastUpdate(rawText, "Ignored — say \"Babbua\" first")
+            broadcastUpdate(chosenText, "Ignored — say \"Babbua\" first")
             return
         }
 
+        val lower = chosenText.lowercase().trim()
         val cmd = lower.substringAfter(matchedWake).trim()
-        val repeatCount = Regex("\\d+").find(cmd)?.value?.toIntOrNull()?.coerceIn(1, 12) ?: 1
 
+        // 1. Voice Typing ("Babbua type ..." / "Babbua likho ...")
+        if (cmd.startsWith("type ") || cmd.startsWith("likho ") || cmd.startsWith("write ")) {
+            val textToType = cmd.substringAfter(" ").trim()
+            if (textToType.isNotEmpty()) {
+                val ok = SamsungWifiRemote.sendText(textToType)
+                broadcastUpdate(chosenText, if (ok) "Typed: \"$textToType\"" else "Connect TV Wi-Fi for typing")
+                return
+            }
+        }
+
+        // 2. Direct Streaming Apps (Wi-Fi)
+        if (cmd.contains("youtube") || cmd.contains("यूट्यूब")) {
+            val ok = SamsungWifiRemote.launchApp("111299001912")
+            if (!ok) sendHybridKey("home", 1)
+            broadcastUpdate(chosenText, if (ok) "Opened YouTube" else "Wi-Fi not connected (Sent Home)")
+            return
+        }
+        if (cmd.contains("netflix")) {
+            val ok = SamsungWifiRemote.launchApp("11101200001")
+            broadcastUpdate(chosenText, if (ok) "Opened Netflix" else "Connect TV Wi-Fi for Netflix")
+            return
+        }
+        if (cmd.contains("prime")) {
+            val ok = SamsungWifiRemote.launchApp("3201512006785")
+            broadcastUpdate(chosenText, if (ok) "Opened Prime Video" else "Connect TV Wi-Fi for Prime")
+            return
+        }
+
+        val number = extractNumber(cmd)
+
+        // 3. Direct Channel Number
+        if ((cmd.contains("channel") || cmd.contains("number") || cmd.contains("lagao") || cmd.contains("laga")) &&
+            number != null &&
+            !cmd.contains("up") && !cmd.contains("down") && !cmd.contains("next") && !cmd.contains("change") && !cmd.contains("badlo")
+        ) {
+            sendChannelNumber(number.toString())
+            broadcastUpdate(chosenText, "Sent Channel: $number")
+            return
+        }
+
+        // 4. Volume 1 to 100
+        val volRepeat = (number ?: 1).coerceIn(1, 100)
+        if (containsAny(cmd, "volume up", "louder", "awaz badha", "aawaz badha", "awaz tez", "badhao", "badha do", "tez karo", "zyada", "sound up")) {
+            val via = sendHybridKey("vol_up", volRepeat, 110L)
+            broadcastUpdate(chosenText, "Volume UP x$volRepeat ($via)")
+            return
+        }
+        if (containsAny(cmd, "volume down", "quieter", "awaz kam", "aawaz kam", "kam karo", "dheere", "halka", "low", "sound down")) {
+            val via = sendHybridKey("vol_down", volRepeat, 110L)
+            broadcastUpdate(chosenText, "Volume DOWN x$volRepeat ($via)")
+            return
+        }
+
+        // 5. All Other Remote Keys
         val key = when {
-            "turn on" in cmd || "chalu" in cmd || "switch on" in cmd -> "power_on"
-            "turn off" in cmd || "band" in cmd || "switch off" in cmd -> "power_off"
-            "power" in cmd -> "power"
-            "mute" in cmd || "unmute" in cmd || "chup" in cmd -> "mute"
-            "volume up" in cmd || "louder" in cmd || "awaz badha" in cmd || "badha" in cmd -> "vol_up"
-            "volume down" in cmd || "quieter" in cmd || "awaz kam" in cmd || "kam" in cmd -> "vol_down"
-            "pause" in cmd || "rok" in cmd -> "pause"
-            "play" in cmd || "resume" in cmd -> "play"
-            "stop" in cmd -> "stop"
-            "skip" in cmd || "next" in cmd || "forward" in cmd || "aage" in cmd -> "forward"
-            "previous" in cmd || "rewind" in cmd || "peeche" in cmd -> "rewind"
-            "channel up" in cmd -> "ch_up"
-            "channel down" in cmd -> "ch_down"
-            "search" in cmd || "dhund" in cmd -> "search"
-            "home" in cmd || "smart hub" in cmd -> "home"
-            "source" in cmd || "hdmi" in cmd || "input" in cmd -> "source"
-            "menu" in cmd || "settings" in cmd -> "menu"
-            "up" in cmd || "upar" in cmd -> "up"
-            "down" in cmd || "niche" in cmd -> "down"
-            "left" in cmd -> "left"
-            "right" in cmd -> "right"
-            "ok" in cmd || "select" in cmd || "enter" in cmd -> "ok"
-            "back" in cmd || "return" in cmd -> "back"
-            "exit" in cmd -> "exit"
+            containsAny(cmd, "power", "turn on", "turn off", "switch on", "switch off", "tv on", "tv off", "band", "chalu", "on karo", "off karo") -> "power"
+            containsAny(cmd, "mute", "unmute", "chup", "silent", "awaz band", "aawaz band") -> "mute"
+            containsAny(cmd, "pause", "rok", "ruko", "stop karo") -> "pause"
+            containsAny(cmd, "play", "resume", "chalao", "chala do", "start") -> "play"
+            containsAny(cmd, "stop") -> "stop"
+            containsAny(cmd, "skip", "forward", "aage", "bhagao", "fast forward") -> "forward"
+            containsAny(cmd, "rewind", "peeche", "piche", "wapas") -> "rewind"
+            containsAny(cmd, "channel up", "next channel", "agla channel", "channel badlo", "channel change", "next") -> "ch_up"
+            containsAny(cmd, "channel down", "previous channel", "pichla channel", "previous") -> "ch_down"
+            containsAny(cmd, "search", "dhund", "khojo") -> "search"
+            containsAny(cmd, "home", "smart hub", "apps") -> "home"
+            containsAny(cmd, "source", "hdmi", "input", "av") -> "source"
+            containsAny(cmd, "menu", "setting", "settings") -> "menu"
+            containsAny(cmd, "guide") -> "guide"
+            containsAny(cmd, "info") -> "info"
+            containsAny(cmd, "up", "upar") -> "up"
+            containsAny(cmd, "down", "niche", "neeche") -> "down"
+            containsAny(cmd, "left", "baye", "baaye") -> "left"
+            containsAny(cmd, "right", "daye", "daaye") -> "right"
+            containsAny(cmd, "ok", "select", "enter", "click", "theek") -> "ok"
+            containsAny(cmd, "back", "return", "piche jao") -> "back"
+            containsAny(cmd, "exit", "bahar", "hatao") -> "exit"
             else -> null
         }
 
         if (key == null) {
-            broadcastUpdate(rawText, "Heard \"Babbua\", unknown command: \"$cmd\"")
+            broadcastUpdate(chosenText, "Heard \"Babbua\", unknown: \"$cmd\"")
             return
         }
 
-        val sent = transmitSamsung(key, repeatCount)
+        val repeatCount = (number ?: 1).coerceIn(1, 20)
+        val via = sendHybridKey(key, repeatCount)
         val label = key.replace("_", " ").uppercase()
-        val status = if (sent) {
-            "Sent to Samsung TV: $label" + if (repeatCount > 1) " x$repeatCount" else ""
-        } else {
-            "Matched $label (No IR Blaster found)"
-        }
-        broadcastUpdate(rawText, status)
+        broadcastUpdate(chosenText, "Sent $label" + (if (repeatCount > 1) " x$repeatCount" else "") + " ($via)")
     }
 
-    // Samsung 32-bit Protocol Encoder: 4500us ON, 4500us OFF header; 560/1690 for 1; 560/560 for 0
+    private fun sendHybridKey(key: String, repeatCount: Int, gapMs: Long = 160L): String {
+        val useWifi = SamsungWifiRemote.isConnected && wifiKeys.containsKey(key)
+        val useIr = irManager?.hasIrEmitter() == true && irCodes.containsKey(key)
+
+        if (!useWifi && !useIr) return "Connect Wi-Fi or use IR phone"
+
+        for (i in 0 until repeatCount) {
+            mainHandler.postDelayed({
+                if (useWifi) {
+                    SamsungWifiRemote.sendKey(wifiKeys[key]!!)
+                } else if (useIr) {
+                    try {
+                        irManager?.transmit(38000, encodeSamsung32(irCodes[key]!!))
+                    } catch (_: Exception) {}
+                }
+            }, i * gapMs)
+        }
+        return if (useWifi) "Wi-Fi" else "IR"
+    }
+
+    private fun sendChannelNumber(digits: String) {
+        var delay = 0L
+        for (ch in digits) {
+            val k = ch.toString()
+            mainHandler.postDelayed({ sendHybridKey(k, 1) }, delay)
+            delay += 250L
+        }
+        mainHandler.postDelayed({ sendHybridKey("ok", 1) }, delay + 150L)
+    }
+
     private fun encodeSamsung32(hexCode: Long): IntArray {
         val pattern = ArrayList<Int>(68)
         pattern.add(4500)
         pattern.add(4500)
         for (i in 31 downTo 0) {
             pattern.add(560)
-            val bit = (hexCode shr i) and 1L
-            pattern.add(if (bit == 1L) 1690 else 560)
+            pattern.add(if (((hexCode shr i) and 1L) == 1L) 1690 else 560)
         }
         pattern.add(560)
         return pattern.toIntArray()
     }
 
-    private fun transmitSamsung(key: String, repeatCount: Int): Boolean {
-        val manager = irManager ?: return false
-        if (!manager.hasIrEmitter()) return false
-        val hex = samsungCodes[key] ?: return false
-        val pattern = encodeSamsung32(hex)
+    private fun containsAny(text: String, vararg keywords: String): Boolean = keywords.any { text.contains(it) }
 
-        for (i in 0 until repeatCount) {
-            mainHandler.postDelayed({
-                try {
-                    manager.transmit(38000, pattern)
-                } catch (_: Exception) {}
-            }, i * 160L)
+    private fun extractNumber(cmd: String): Int? {
+        Regex("\\d+").find(cmd)?.value?.toIntOrNull()?.let { return it }
+        val wordMap = mapOf(
+            "ek" to 1, "one" to 1, "do" to 2, "two" to 2, "teen" to 3, "three" to 3,
+            "char" to 4, "four" to 4, "paanch" to 5, "panch" to 5, "five" to 5,
+            "chhe" to 6, "six" to 6, "saat" to 7, "seven" to 7, "aath" to 8, "eight" to 8,
+            "nau" to 9, "nine" to 9, "das" to 10, "ten" to 10, "bees" to 20, "twenty" to 20,
+            "pachas" to 50, "fifty" to 50, "sau" to 100, "hundred" to 100
+        )
+        for ((word, value) in wordMap) {
+            if (Regex("\\b$word\\b").containsMatchIn(cmd)) return value
         }
-        return true
+        return null
     }
 
     private fun broadcastUpdate(heard: String?, action: String?) {
@@ -260,21 +366,14 @@ class BabbuaVoiceService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Babbua Voice Remote",
-                NotificationManager.IMPORTANCE_LOW
-            )
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            val channel = NotificationChannel(CHANNEL_ID, "Babbua Voice Remote", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
     private fun buildNotification(contentText: String): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this, 0, openAppIntent, PendingIntent.FLAG_IMMUTABLE
-        )
+        val pendingIntent = PendingIntent.getActivity(this, 0, openAppIntent, PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Babbua Voice Remote Active")
             .setContentText(contentText)
