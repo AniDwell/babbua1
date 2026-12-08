@@ -2,12 +2,16 @@ package com.babbua.app
 
 import android.content.Context
 import android.util.Base64
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.IOException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
@@ -22,6 +26,8 @@ object SamsungWifiRemote {
     private const val KEY_TOKEN = "tv_token"
 
     private var webSocket: WebSocket? = null
+    private var currentIp: String = ""
+
     @Volatile
     var isConnected: Boolean = false
         private set
@@ -72,6 +78,7 @@ object SamsungWifiRemote {
             onStatusChange?.invoke(false, "Enter TV IP first")
             return
         }
+        currentIp = ip
         saveTvIp(context, ip)
         disconnect()
 
@@ -140,28 +147,51 @@ object SamsungWifiRemote {
         return ws.send(payload.toString())
     }
 
+    // Uses both Samsung REST API (port 8001) + WebSocket for reliable app launch
     fun launchApp(appId: String): Boolean {
-        val ws = webSocket ?: return false
-        if (!isConnected) return false
-        val payload = JSONObject().apply {
-            put("method", "ms.channel.emit")
-            put("params", JSONObject().apply {
-                put("event", "ed.apps.launch")
-                put("to", "host")
-                put("data", JSONObject().apply {
-                    put("appId", appId)
-                    put("action_type", "DEEP_LINK")
-                })
+        var triggered = false
+
+        if (currentIp.isNotEmpty()) {
+            val restUrl = "http://$currentIp:8001/api/v2/applications/$appId"
+            val req = Request.Builder()
+                .url(restUrl)
+                .post("".toRequestBody(null))
+                .build()
+            client.newCall(req).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {}
+                override fun onResponse(call: Call, response: Response) {
+                    response.close()
+                }
             })
+            triggered = true
         }
-        return ws.send(payload.toString())
+
+        val ws = webSocket
+        if (ws != null && isConnected) {
+            val payload = JSONObject().apply {
+                put("method", "ms.channel.emit")
+                put("params", JSONObject().apply {
+                    put("event", "ed.apps.launch")
+                    put("to", "host")
+                    put("data", JSONObject().apply {
+                        put("appId", appId)
+                        put("action_type", "NATIVE_LAUNCH")
+                    })
+                })
+            }
+            ws.send(payload.toString())
+            triggered = true
+        }
+
+        return triggered
     }
 
     fun sendText(text: String): Boolean {
         val ws = webSocket ?: return false
         if (!isConnected) return false
         val b64 = Base64.encodeToString(text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        val payload = JSONObject().apply {
+
+        val inputPayload = JSONObject().apply {
             put("method", "ms.remote.control")
             put("params", JSONObject().apply {
                 put("Cmd", b64)
@@ -169,6 +199,15 @@ object SamsungWifiRemote {
                 put("TypeOfRemote", "SendInputString")
             })
         }
-        return ws.send(payload.toString())
+        val sent = ws.send(inputPayload.toString())
+
+        val endPayload = JSONObject().apply {
+            put("method", "ms.remote.control")
+            put("params", JSONObject().apply {
+                put("TypeOfRemote", "SendInputEnd")
+            })
+        }
+        ws.send(endPayload.toString())
+        return sent
     }
 }
