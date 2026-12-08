@@ -33,6 +33,8 @@
 
     <main id="page-home" class="main-stage">
       <div class="voice-card">
+        <div class="tv-tag">Samsung UA43F5550FUXXL</div>
+
         <div id="live-waves" class="wave-container small paused">
           <span class="wave-bar"></span>
           <span class="wave-bar"></span>
@@ -41,22 +43,19 @@
           <span class="wave-bar"></span>
         </div>
 
-        <button id="mic-btn" class="mic-button" aria-label="Toggle Voice Listening">
-          <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-            <line x1="12" y1="19" x2="12" y2="22"/>
-          </svg>
-        </button>
+        <div class="control-row">
+          <button id="start-btn" class="action-btn primary">Start Mic</button>
+          <button id="close-btn" class="action-btn danger" disabled>Close Mic</button>
+        </div>
 
-        <p id="listen-status" class="status-text">Tap mic &amp; say "Babbua..."</p>
+        <p id="listen-status" class="status-text">Stopped — tap Start Mic to run in background</p>
       </div>
 
       <div class="log-box">
         <div class="log-label">LAST HEARD</div>
         <div id="heard-text" class="log-value">—</div>
         <div class="log-label">ACTION</div>
-        <div id="action-text" class="log-action">Waiting for wake word "Babbua"</div>
+        <div id="action-text" class="log-action">Waiting to start...</div>
       </div>
     </main>
   </div>
