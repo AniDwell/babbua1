@@ -15,11 +15,13 @@ const tabGesture = document.getElementById("tab-gesture");
 const pageVoice = document.getElementById("page-voice");
 const pageGesture = document.getElementById("page-gesture");
 
-// Gesture Elements
+// Full-Screen Gesture Elements
 const camVideo = document.getElementById("cam-video");
 const camCanvas = document.getElementById("cam-canvas");
 const camCtx = camCanvas.getContext("2d");
 const camToggleBtn = document.getElementById("cam-toggle-btn");
+const camMicToggleBtn = document.getElementById("cam-mic-toggle-btn");
+const camVoicePill = document.getElementById("cam-voice-pill");
 const gestureStatus = document.getElementById("gesture-status");
 const gestureSelect = document.getElementById("gesture-action-select");
 const recordGestureBtn = document.getElementById("record-gesture-btn");
@@ -28,10 +30,10 @@ const savedListEl = document.getElementById("saved-gestures-list");
 let camStream = null;
 let handsModel = null;
 let isCamRunning = false;
+let isVoiceActive = false;
 let latestNormalizedPose = null;
 let lastTriggerTime = 0;
 
-// Saved custom gestures: [{ id, action, label, pose }]
 let savedGestures = JSON.parse(localStorage.getItem("babbua_gestures") || "[]");
 
 function updateBadge(wifiConnected) {
@@ -45,23 +47,31 @@ function updateBadge(wifiConnected) {
 }
 
 function setRunningUI(running) {
+  isVoiceActive = running;
   if (running) {
     startBtn.disabled = true;
     closeBtn.disabled = false;
     liveWaves.classList.remove("paused");
     listenStatus.textContent = 'Running in background — say "Babbua" + command';
+    camVoicePill.textContent = "Mic: ON";
+    camVoicePill.classList.add("active");
   } else {
     startBtn.disabled = false;
     closeBtn.disabled = true;
     liveWaves.classList.add("paused");
     listenStatus.textContent = "Stopped — tap Start Mic to run in background";
+    camVoicePill.textContent = "Mic: OFF";
+    camVoicePill.classList.remove("active");
   }
 }
 
 window.onBabbuaUpdate = function (running, heard, action) {
   setRunningUI(running);
   if (heard !== null) heardText.textContent = heard;
-  if (action !== null) actionText.textContent = action;
+  if (action !== null) {
+    actionText.textContent = action;
+    if (isCamRunning) gestureStatus.textContent = action;
+  }
 };
 
 window.onWifiStatus = function (connected, msg) {
@@ -86,7 +96,13 @@ closeBtn.addEventListener("click", () => {
   if (window.BabbuaNative) window.BabbuaNative.closeService();
 });
 
-// --- Tab Switching ---
+camMicToggleBtn.addEventListener("click", () => {
+  if (!window.BabbuaNative) return;
+  if (isVoiceActive) window.BabbuaNative.closeService();
+  else window.BabbuaNative.startService();
+});
+
+// --- Tab Switching (Voice & Camera stay independent) ---
 tabVoice.addEventListener("click", () => {
   tabVoice.classList.add("active");
   tabGesture.classList.remove("active");
@@ -102,7 +118,7 @@ tabGesture.addEventListener("click", () => {
   renderSavedGestures();
 });
 
-// --- Hand Gesture Math (Normalize 21 landmarks relative to wrist & hand size) ---
+// --- Hand Gesture Math (Scale-invariant for close & far distance) ---
 function normalizeLandmarks(landmarks) {
   const wrist = landmarks[0];
   const midMcp = landmarks[9];
@@ -125,30 +141,45 @@ function poseDistance(a, b) {
 }
 
 function onHandResults(results) {
-  camCanvas.width = camVideo.videoWidth || 320;
-  camCanvas.height = camVideo.videoHeight || 240;
+  camCanvas.width = camVideo.videoWidth || 640;
+  camCanvas.height = camVideo.videoHeight || 480;
   camCtx.clearRect(0, 0, camCanvas.width, camCanvas.height);
 
   if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
     latestNormalizedPose = null;
-    gestureStatus.textContent = "Show hand sign...";
+    gestureStatus.textContent = "Show hand sign (close or far)...";
     return;
   }
 
   const lm = results.multiHandLandmarks[0];
   latestNormalizedPose = normalizeLandmarks(lm);
 
-  // Draw purple hand points
-  camCtx.fillStyle = "#a855f7";
+  // Sharp skeleton & joint overlay
+  camCtx.strokeStyle = "#00e5ff";
+  camCtx.lineWidth = 2.5;
+  const connections = [
+    [0,1],[1,2],[2,3],[3,4],
+    [0,5],[5,6],[6,7],[7,8],
+    [5,9],[9,10],[10,11],[11,12],
+    [9,13],[13,14],[14,15],[15,16],
+    [13,17],[17,18],[18,19],[19,20],[0,17]
+  ];
+  for (const [a, b] of connections) {
+    camCtx.beginPath();
+    camCtx.moveTo(lm[a].x * camCanvas.width, lm[a].y * camCanvas.height);
+    camCtx.lineTo(lm[b].x * camCanvas.width, lm[b].y * camCanvas.height);
+    camCtx.stroke();
+  }
+
+  camCtx.fillStyle = "#c084fc";
   for (const pt of lm) {
     camCtx.beginPath();
-    camCtx.arc(pt.x * camCanvas.width, pt.y * camCanvas.height, 4, 0, Math.PI * 2);
+    camCtx.arc(pt.x * camCanvas.width, pt.y * camCanvas.height, 4.5, 0, Math.PI * 2);
     camCtx.fill();
   }
 
-  // Match against saved gestures
   let bestMatch = null;
-  let bestDist = 0.24; // Sensitivity threshold
+  let bestDist = 0.28; // Slightly wider tolerance for distance & angle
 
   for (const g of savedGestures) {
     const dist = poseDistance(latestNormalizedPose, g.pose);
@@ -165,13 +196,13 @@ function onHandResults(results) {
       lastTriggerTime = now;
       if (window.BabbuaNative) {
         const ok = window.BabbuaNative.sendGestureAction(bestMatch.action);
-        gestureStatus.textContent = ok
-          ? `Sent: ${bestMatch.label}`
-          : `Matched ${bestMatch.label} (Connect Wi-Fi)`;
+        const msg = ok ? `Sent: ${bestMatch.label}` : `Matched ${bestMatch.label} (Connect Wi-Fi)`;
+        gestureStatus.textContent = msg;
+        actionText.textContent = msg;
       }
     }
   } else {
-    gestureStatus.textContent = "Hand detected (Ready to record)";
+    gestureStatus.textContent = "Hand locked — ready to record or match";
   }
 }
 
@@ -189,10 +220,26 @@ async function startCamera() {
     return;
   }
   try {
+    // Higher resolution + autofocus/sharpness constraints for distance detection
     camStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user", width: 320, height: 240 },
+      video: {
+        facingMode: { ideal: "user" },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 }
+      },
       audio: false
     });
+
+    const track = camStream.getVideoTracks()[0];
+    if (track && track.applyConstraints) {
+      try {
+        await track.applyConstraints({
+          advanced: [{ focusMode: "continuous" }, { sharpness: 100 }]
+        });
+      } catch (_) {}
+    }
+
     camVideo.srcObject = camStream;
     await camVideo.play();
 
@@ -202,9 +249,9 @@ async function startCamera() {
       });
       handsModel.setOptions({
         maxNumHands: 1,
-        modelComplexity: 0,
-        minDetectionConfidence: 0.65,
-        minTrackingConfidence: 0.6
+        modelComplexity: 1, // Sharper hand landmark precision from distance
+        minDetectionConfidence: 0.55,
+        minTrackingConfidence: 0.55
       });
       handsModel.onResults(onHandResults);
     }
@@ -213,10 +260,10 @@ async function startCamera() {
     camToggleBtn.textContent = "Stop Camera";
     camToggleBtn.classList.remove("primary");
     camToggleBtn.classList.add("danger");
-    gestureStatus.textContent = "Camera Active — show hand";
+    gestureStatus.textContent = "Sharp HD Camera Active";
     requestAnimationFrame(processCameraFrame);
   } catch (err) {
-    gestureStatus.textContent = "Camera permission denied";
+    gestureStatus.textContent = "Camera permission denied or unavailable";
   }
 }
 
@@ -228,7 +275,7 @@ function stopCamera() {
     camStream = null;
   }
   camCtx.clearRect(0, 0, camCanvas.width, camCanvas.height);
-  camToggleBtn.textContent = "Start Camera";
+  camToggleBtn.textContent = "Start Sharp Camera";
   camToggleBtn.classList.remove("danger");
   camToggleBtn.classList.add("primary");
   gestureStatus.textContent = "Camera Off";
@@ -241,13 +288,12 @@ camToggleBtn.addEventListener("click", () => {
 
 recordGestureBtn.addEventListener("click", () => {
   if (!latestNormalizedPose) {
-    gestureStatus.textContent = "Hold your hand sign in camera first!";
+    gestureStatus.textContent = "Show hand sign clearly in camera first!";
     return;
   }
   const action = gestureSelect.value;
   const label = gestureSelect.options[gestureSelect.selectedIndex].text;
 
-  // Replace if same action already recorded
   savedGestures = savedGestures.filter((g) => g.action !== action);
   savedGestures.push({
     id: Date.now(),
