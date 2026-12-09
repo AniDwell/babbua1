@@ -36,16 +36,16 @@
       <button id="wifi-connect-btn" class="connect-btn">Connect</button>
     </div>
 
-    <!-- Mode Tabs -->
+    <!-- Dual / Single Mode Tabs -->
     <div class="tab-bar">
       <button id="tab-voice" class="tab-btn active">Voice</button>
-      <button id="tab-gesture" class="tab-btn">Hand Gestures</button>
+      <button id="tab-gesture" class="tab-btn">Full Camera</button>
     </div>
 
-    <!-- PAGE 1: VOICE -->
+    <!-- PAGE 1: VOICE + QUICK LIVE MINI STATUS -->
     <main id="page-voice" class="main-stage">
       <div class="voice-card">
-        <div class="tv-tag">Samsung Tizen Wi-Fi</div>
+        <div class="tv-tag">Samsung Tizen Wi-Fi • Voice + Camera Ready</div>
 
         <div id="live-waves" class="wave-container small paused">
           <span class="wave-bar"></span>
@@ -71,41 +71,50 @@
       </div>
     </main>
 
-    <!-- PAGE 2: HAND GESTURES -->
-    <main id="page-gesture" class="main-stage hidden">
-      <div class="camera-wrap">
+    <!-- PAGE 2: FULL-SCREEN SHARP HAND GESTURE STUDIO -->
+    <main id="page-gesture" class="gesture-fullscreen hidden">
+      <div class="fullscreen-cam-wrap">
         <video id="cam-video" autoplay playsinline muted></video>
         <canvas id="cam-canvas"></canvas>
-        <div id="gesture-status" class="gesture-badge">Camera Off</div>
-      </div>
 
-      <div class="control-row">
-        <button id="cam-toggle-btn" class="action-btn primary">Start Camera</button>
-      </div>
+        <!-- Floating Top HUD inside Fullscreen Camera -->
+        <div class="cam-hud-top">
+          <div id="gesture-status" class="gesture-badge">Camera Off — Distance Ready</div>
+          <div id="cam-voice-pill" class="mini-pill">Mic: OFF</div>
+        </div>
 
-      <div class="record-box">
-        <select id="gesture-action-select" class="dropdown">
-          <option value="vol_up">Volume Up (Aawaz Badhao)</option>
-          <option value="vol_down">Volume Down (Aawaz Kam)</option>
-          <option value="mute">Mute / Unmute</option>
-          <option value="play">Play</option>
-          <option value="pause">Pause</option>
-          <option value="down">Next Short / Down</option>
-          <option value="up">Previous Short / Up</option>
-          <option value="left">Left</option>
-          <option value="right">Right</option>
-          <option value="ok">OK / Kholo</option>
-          <option value="back">Back / Undo</option>
-          <option value="forward">Forward (Aage)</option>
-          <option value="rewind">Rewind (Peeche)</option>
-          <option value="youtube">Open YouTube</option>
-          <option value="home">Home / Smart Hub</option>
-          <option value="power">TV Power On / Off</option>
-        </select>
-        <button id="record-gesture-btn" class="connect-btn">Record Sign</button>
-      </div>
+        <!-- Floating Bottom Controls over Fullscreen Camera -->
+        <div class="cam-hud-bottom">
+          <div class="record-box">
+            <select id="gesture-action-select" class="dropdown">
+              <option value="vol_up">Volume Up (Aawaz Badhao)</option>
+              <option value="vol_down">Volume Down (Aawaz Kam)</option>
+              <option value="mute">Mute / Unmute</option>
+              <option value="play">Play</option>
+              <option value="pause">Pause</option>
+              <option value="down">Next Short / Down</option>
+              <option value="up">Previous Short / Up</option>
+              <option value="left">Left</option>
+              <option value="right">Right</option>
+              <option value="ok">OK / Kholo</option>
+              <option value="back">Back / Undo</option>
+              <option value="forward">Forward (Aage)</option>
+              <option value="rewind">Rewind (Peeche)</option>
+              <option value="youtube">Open YouTube</option>
+              <option value="home">Home / Smart Hub</option>
+              <option value="power">TV Power On / Off</option>
+            </select>
+            <button id="record-gesture-btn" class="connect-btn">Record Sign</button>
+          </div>
 
-      <div id="saved-gestures-list" class="saved-list"></div>
+          <div class="control-row">
+            <button id="cam-toggle-btn" class="action-btn primary">Start Sharp Camera</button>
+            <button id="cam-mic-toggle-btn" class="action-btn secondary">Toggle Mic</button>
+          </div>
+
+          <div id="saved-gestures-list" class="saved-list compact"></div>
+        </div>
+      </div>
     </main>
   </div>
 
