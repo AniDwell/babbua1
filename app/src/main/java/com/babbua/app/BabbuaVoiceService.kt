@@ -1,12 +1,17 @@
 package com.babbua.app
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,6 +23,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import java.util.Locale
 
 class BabbuaVoiceService : Service() {
@@ -36,10 +42,12 @@ class BabbuaVoiceService : Service() {
     }
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var audioManager: AudioManager? = null
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
     private var isSpeaking = false
     private var isLockedMode = false
+    private var isBluetoothScoStarted = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val wakeWords = listOf(
@@ -79,8 +87,59 @@ class BabbuaVoiceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         createNotificationChannel()
         initTextToSpeech()
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun enableBluetoothMicIfConnected() {
+        val am = audioManager ?: return
+        if (!hasBluetoothConnectPermission()) return
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val btDevice = am.availableCommunicationDevices.firstOrNull { device ->
+                    device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+                if (btDevice != null) {
+                    am.setCommunicationDevice(btDevice)
+                    isBluetoothScoStarted = true
+                    return
+                }
+            }
+
+            if (am.isBluetoothScoAvailableOffCall && !isBluetoothScoStarted) {
+                am.startBluetoothSco()
+                am.isBluetoothScoOn = true
+                isBluetoothScoStarted = true
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun disableBluetoothMic() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            }
+            if (isBluetoothScoStarted) {
+                am.isBluetoothScoOn = false
+                am.stopBluetoothSco()
+                isBluetoothScoStarted = false
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun initTextToSpeech() {
@@ -126,7 +185,9 @@ class BabbuaVoiceService : Service() {
         if (!isRunning) {
             isRunning = true
             isLockedMode = false
-            val notification = buildNotification("Listening in background (Wi-Fi)...")
+            enableBluetoothMicIfConnected()
+
+            val notification = buildNotification("Listening via Mic / Bluetooth (Wi-Fi)...")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else {
@@ -136,7 +197,7 @@ class BabbuaVoiceService : Service() {
                 SamsungWifiRemote.connect(this)
             }
             setupAndStartRecognizer()
-            broadcastUpdate("—", "Active (Wi-Fi) — say \"Babbua\" + command")
+            broadcastUpdate("—", "Active (Mic + BT Ready) — say \"Babbua\" + command")
         }
 
         return START_STICKY
@@ -179,6 +240,7 @@ class BabbuaVoiceService : Service() {
 
     private fun startListeningCycle() {
         if (!isRunning || isSpeaking) return
+        enableBluetoothMicIfConnected()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
@@ -208,7 +270,6 @@ class BabbuaVoiceService : Service() {
             }
         }
 
-        // Agar Lock Mode OFF hai toh "Babbua" bolna zaroori hai
         if (!isLockedMode && matchedWake == null) {
             broadcastUpdate(chosenText, "Ignored — say \"Babbua\" first")
             return
@@ -342,7 +403,6 @@ class BabbuaVoiceService : Service() {
                 broadcastUpdate(chosenText, "Heard \"Babbua\", unknown: \"$cmd\"")
                 speakReply("Samajh nahi aaya")
             } else {
-                // Lock mode mein normal baatein ignore hongi bina "samajh nahi aaya" bole
                 broadcastUpdate(chosenText, "Locked — waiting for command...")
             }
             return
@@ -428,6 +488,7 @@ class BabbuaVoiceService : Service() {
         isRunning = false
         isSpeaking = false
         isLockedMode = false
+        disableBluetoothMic()
         mainHandler.removeCallbacksAndMessages(null)
         speechRecognizer?.stopListening()
         speechRecognizer?.destroy()
@@ -462,6 +523,7 @@ class BabbuaVoiceService : Service() {
     override fun onDestroy() {
         isRunning = false
         isLockedMode = false
+        disableBluetoothMic()
         speechRecognizer?.destroy()
         tts?.stop()
         tts?.shutdown()
